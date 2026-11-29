@@ -458,7 +458,9 @@ const SLUG_DEFAULT_FORMS = {
     squawkabilly: "squawkabilly-green-plumage",
     palafin: "palafin-zero",
     tatsugiri: "tatsugiri-curly",
-    dudunsparce: "dudunsparce-two-segment"
+    dudunsparce: "dudunsparce-two-segment",
+    // The Galarian form has two modes; the plain one is the default.
+    "darmanitan-galar": "darmanitan-galar-standard"
 };
 
 export function pokeApiSlug(name) {
