@@ -14,9 +14,12 @@ import { cpOverrides } from './cpOverrides.js';
  * Sources punctuate inconsistently — "Ho-Oh" / "Ho Oh", "Exeggutor (Alolan)" /
  * "Exeggutor Alola", "Mr. Mime" / "Mr_mime", "Farfetch'd" / "Farfetchd" — so
  * apostrophes are dropped and every other separator collapses to one space.
+ * Accents are folded too, so "Flabébé" and "Flabebe" are the same key.
  */
 export function normalizeName(name) {
     return String(name)
+        .normalize("NFD")
+        .replace(/\p{M}/gu, "")                 // Flabébé -> Flabebe
         .toLowerCase()
         .replace(/['’]/g, "")
         .replace(/[^a-z0-9]+/g, " ")
@@ -211,13 +214,14 @@ const FORM_SPELLINGS = {
  *
  * Two problems this solves:
  *
- * 1. PoGoAPI lists several forms under one name and does NOT put the base form
- *    first — Galarian Articuno precedes Normal Articuno, Crowned Sword Zacian
- *    precedes Hero. "First match wins" returns the wrong variant's stats and a
- *    visibly wrong catch CP, so the bare name resolves via CATCHABLE_FORMS.
+ * 1. Several forms share one name, and the list order cannot be trusted to put
+ *    the catchable one first — Galarian Articuno has preceded Normal Articuno,
+ *    Crowned Sword Zacian has preceded Hero. "First match wins" then returns
+ *    the wrong variant's stats and a visibly wrong catch CP, so the bare name
+ *    resolves via CATCHABLE_FORMS.
  *
  * 2. Form-qualified names ("Deoxys Attack", "Giratina (Origin)") have no entry
- *    of their own — the API stores them as name + form. Registering a combined
+ *    of their own — they are stored as name + form. Registering a combined
  *    key makes them resolvable without hardcoding their CP anywhere.
  *
  * @param entries [{ name, atk, def, sta, form? }]
@@ -259,6 +263,139 @@ export function indexBaseStats(entries) {
         }
     }
     return index;
+}
+
+// ------------------------------------------------- upstream data shapes ----
+//
+// The two functions below turn the upstream files into the trimmed shapes kept
+// in data/. They live here, not in the refresh script, because the page's live
+// fallback has to read the very same upstream files — one implementation means
+// the snapshot and the fallback cannot disagree about what a form is called.
+
+/**
+ * A form's short name from its game-master enum: "DEOXYS_ATTACK" -> "Attack",
+ * "ZACIAN_CROWNED_SWORD" -> "Crowned_sword", "MR_MIME_GALARIAN" -> "Galarian".
+ *
+ * The enum is the species name plus the form, but the species part is spelled
+ * inconsistently — MR_MIME keeps its separator, GREATTUSK and FARFETCHD do
+ * not — so the prefix is matched with underscores ignored.
+ */
+export function formFromProto(proto, speciesName) {
+    const prefix = String(speciesName)
+        .normalize("NFD")
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "");
+    const text = String(proto ?? "");
+
+    let i = 0;
+    for (let j = 0; j < prefix.length; i++) {
+        if (i >= text.length) return null;
+        if (text[i] === "_") continue;
+        if (text[i] !== prefix[j]) return null;
+        j++;
+    }
+    if (text[i] !== "_" || i + 1 >= text.length) return null;
+    const rest = text.slice(i + 1);
+    return rest[0] + rest.slice(1).toLowerCase();
+}
+
+/**
+ * Reduce a WatWowMap masterfile (master-latest-everything.json) to the entries
+ * indexBaseStats expects: [{ dex, name, form, atk, def, sta }], one per form.
+ *
+ * Every form is kept, not just the base one. Form-qualified names like
+ * "Deoxys Attack" and "Giratina (Origin)" have no entry of their own — they
+ * are name + form — so dropping the alternates would make them unresolvable
+ * and their CP line would silently come out blank.
+ *
+ * A form without stats of its own inherits the species' stats — those are the
+ * game's own answer to "what is a plain Zygarde / Wishiwashi / Aegislash", and
+ * they are not always the first form listed (Zygarde lists 10% first, but its
+ * species stats are the 50% Forme you actually receive). So forms that inherit
+ * are listed first, the default form leading, then the rest alphabetically:
+ * a bare name with no CATCHABLE_FORMS match resolves to the species' stats, and
+ * the committed snapshot diffs cleanly from week to week.
+ */
+export function statsFromMasterfile(masterfile) {
+    const out = [];
+    for (const species of Object.values(masterfile?.pokemon ?? {})) {
+        const name = species?.name;
+        const base = species?.stats;
+        if (!name) continue;
+
+        const forms = [];
+        const seen = new Set();
+        for (const form of Object.values(species.forms ?? {})) {
+            if (!form?.proto || form.proto === "FORM_UNSET") continue;
+            const label = formFromProto(form.proto, name)
+                ?? String(form.name ?? "").trim().replace(/\s+/g, "_");
+            const stats = form.stats ?? base;
+            if (!label || seen.has(label) || !(stats?.attack > 0)) continue;
+            seen.add(label);
+            forms.push({
+                inherits: !form.stats,
+                isDefault: form.form === species.defaultFormId,
+                entry: {
+                    dex: species.pokedexId, name, form: label,
+                    atk: stats.attack, def: stats.defense, sta: stats.stamina
+                }
+            });
+        }
+
+        if (!forms.length) {
+            // No form list at all — keep the species itself rather than lose it.
+            if (base?.attack > 0) {
+                out.push({ dex: species.pokedexId, name, form: "Normal", atk: base.attack, def: base.defense, sta: base.stamina });
+            }
+            continue;
+        }
+        forms.sort((a, b) =>
+            (b.inherits - a.inherits) || (b.isDefault - a.isDefault) || (a.entry.form < b.entry.form ? -1 : a.entry.form > b.entry.form ? 1 : 0));
+        out.push(...forms.map(f => f.entry));
+    }
+    return out;
+}
+
+/**
+ * Species whose shiny is released, from the community shiny checklist sheet.
+ *
+ * Each row is one sprite: `pid` is "pm<dex>" plus optional form / costume
+ * suffixes ("pm487.fORIGIN", "pm25.cFEB_2019"), and `debut` is the day that
+ * shiny first became available. Three kinds of row are skipped:
+ *   - no debut                  — the shiny exists in the files but is unreleased
+ *   - a debut that is not a date — the sheet strikes retired rows out as "~…~"
+ *   - a debut after `today`     — announced, not yet catchable
+ *
+ * The result is per species, any form — the same granularity the page asks at.
+ *
+ * @param rows     the sheet as [{ pid, debut, … }]
+ * @param dexNames Map of dex number -> display name
+ * @param today    "YYYY-MM-DD"; rows debuting after it are not released yet
+ * @returns { names: sorted display names, latestDebut: newest counted debut or null }
+ */
+export function shinyNamesFromSheet(rows, dexNames, today) {
+    const names = new Set();
+    let latestDebut = null;
+
+    for (const row of Array.isArray(rows) ? rows : []) {
+        const debut = String(row?.debut ?? "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(debut) || debut > today) continue;
+        const dex = /^pm(\d+)(?:\.|$)/.exec(String(row?.pid ?? "").trim())?.[1];
+        const name = dex && dexNames.get(Number(dex));
+        if (!name) continue;
+        names.add(name);
+        if (!latestDebut || debut > latestDebut) latestDebut = debut;
+    }
+    return { names: [...names].sort(), latestDebut };
+}
+
+/** dex number -> display name, from statsFromMasterfile's output. */
+export function dexNameMap(entries) {
+    const map = new Map();
+    for (const entry of entries) {
+        if (entry?.dex && !map.has(entry.dex)) map.set(entry.dex, entry.name);
+    }
+    return map;
 }
 
 /**

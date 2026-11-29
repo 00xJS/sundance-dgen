@@ -123,8 +123,9 @@ npm test
 | `data.js` | Everything that touches the network, plus the data-source status chip |
 | `main.js` | DOM wiring only |
 | `cpOverrides.js` | Manual CP pins for cases base stats can't express — normally empty |
-| `data/` | Vendored API snapshots, refreshed weekly by CI |
+| `data/` | Vendored data snapshots, refreshed weekly by CI |
 | `scripts/refresh-data.js` | Fetches and trims those snapshots |
+| `scripts/freshness.js` | Fails the refresh when an upstream source has stopped changing |
 | `test/` | Test suite |
 | `.github/workflows/` | Tests on push and PR; weekly data refresh |
 | `package.json` | Scripts only — there are no dependencies |
@@ -139,18 +140,23 @@ npm test
 | --- | --- |
 | [PokéAPI](https://pokeapi.co) | Autocomplete name list; Pokédex number for artwork |
 | [pokemon.com](https://www.pokemon.com) | Official artwork |
-| [PoGoAPI](https://pogoapi.net) | Base stats for CP calculation; released-shiny list |
+| [WatWowMap Masterfile-Generator](https://github.com/WatWowMap/Masterfile-Generator) (`master-latest-everything.json`) | Base stats for CP calculation, per form — regenerated hourly from the live game master |
+| [Rplus's shiny checklist sheet](https://github.com/Rplus/pokemongo-shiny#3-for-updating-shiny-list-data), read as JSON through [opensheet](https://github.com/benborgers/opensheet) | Released-shiny list, with debut dates |
 
 Catch CP is `(attack + 15) × √(defense + 15) × √(stamina + 15) × CPM² ÷ 10`, using CPM 0.5974 (level 20, standard raid catch) and 0.667934 (level 25, weather boosted).
 
-PoGoAPI data is **vendored into `data/`** rather than fetched at page load, so an outage there can't quietly strip the CP and shiny lines out of your descriptions. A weekly GitHub Action re-fetches it; the live API is consulted only for Pokémon released since the last snapshot. The status chip under the title shows which source is answering.
+The stats and shiny data are **vendored into `data/`** rather than fetched at page load, so an outage upstream can't quietly strip the CP and shiny lines out of your descriptions. A weekly GitHub Action re-fetches them; the live files are consulted only for Pokémon released since the last snapshot. The status chip under the title shows which source is answering.
 
-**CP is derived, never stored.** There is no table of CP values to maintain, so none can go stale. Lookups resolve cheapest-first: `cpOverrides.js` → snapshot → live API.
+**A frozen source fails the refresh.** A source can keep answering `200` long after anyone stopped updating it — the previous one did for most of a year, and the weekly job stayed green the whole time. So `npm run refresh-data` also checks *when each upstream last changed* (the masterfile's last commit; the newest shiny debut in the sheet) and exits non-zero, writing nothing, if that is more than 120 days ago or can't be established. Override the limit with `REFRESH_MAX_AGE_DAYS`. If the job goes red for this reason, the fix is a new source, not a higher limit.
+
+A shiny counts as released from its debut date, per species (any form). The shiny sheet lives in a tab named for the year (`pm2026`); if the maintainer starts a new tab, update the URL in `scripts/refresh-data.js` and `data.js` — the freshness check is what will tell you.
+
+**CP is derived, never stored.** There is no table of CP values to maintain, so none can go stale. Lookups resolve cheapest-first: `cpOverrides.js` → snapshot → live upstream.
 
 Two details make deriving reliable:
 
-- **The catchable form is chosen explicitly.** PoGoAPI doesn't list base forms first — Galarian Articuno precedes Normal, Crowned Sword Zacian precedes Hero — so `CATCHABLE_FORMS` in `parse.js` picks the form you actually catch rather than whichever came first.
-- **Form-qualified names are indexed under their own key.** "Deoxys Attack" and "Giratina (Origin)" have no entry of their own in the API, which models them as name + form. Both spellings of a regional form work: `Exeggutor (Alolan)` and `Exeggutor Alola` resolve to the same stats.
+- **The catchable form is chosen explicitly.** List order can't be trusted to put the base form first — Crowned Sword Zacian precedes Hero — so `CATCHABLE_FORMS` in `parse.js` picks the form you actually catch rather than whichever came first. Species with neither form (Zygarde, Wishiwashi, Aegislash…) resolve to the game's own species-level stats.
+- **Form-qualified names are indexed under their own key.** "Deoxys Attack" and "Giratina (Origin)" have no entry of their own upstream, which models them as name + form. Both spellings of a regional form work: `Exeggutor (Alolan)` and `Exeggutor Alola` resolve to the same stats.
 
 `cpOverrides.js` is the escape hatch for a value a human has to judge. It is currently empty — every name the tool has ever needed derives correctly. Prefer fixing the derivation over adding an override, since an override is a value nothing will re-check. `npm run refresh-data` reports overrides that have become redundant or unresolvable.
 

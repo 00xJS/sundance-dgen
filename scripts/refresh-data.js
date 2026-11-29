@@ -2,77 +2,77 @@
 /**
  * Refresh the vendored data snapshots in data/.
  *
- * PoGoAPI is a volunteer project. Fetching it at page load means a description
- * can silently lose its CP or shiny line the day that service has a bad hour —
+ * Both sources are volunteer projects. Fetching them at page load means a
+ * description can silently lose its CP or shiny line the day one has a bad hour —
  * the worst kind of failure, because nothing looks broken. Committing a trimmed
- * snapshot turns that runtime dependency into a repo file; the live API is kept
- * only as a fallback for Pokémon released since the last refresh.
+ * snapshot turns that runtime dependency into a repo file; the live sources are
+ * kept only as a fallback for Pokémon released since the last refresh.
  *
  *   npm run refresh-data
  *
  * Run weekly by .github/workflows/refresh-data.yml.
+ *
+ * The run FAILS (exit 1, nothing written) if either source has not changed in
+ * REFRESH_MAX_AGE_DAYS days (default 120) — see freshness.js for why.
  */
 
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { calcCatchCP, indexBaseStats, normalizeName, CATCHABLE_FORMS } from "../parse.js";
+import {
+    calcCatchCP, indexBaseStats, normalizeName,
+    statsFromMasterfile, shinyNamesFromSheet, dexNameMap
+} from "../parse.js";
 import { cpOverrides } from "../cpOverrides.js";
+import { assertFresh, DEFAULT_MAX_AGE_DAYS } from "./freshness.js";
 
 const DATA_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data");
 
+/**
+ * stats — WatWowMap's masterfile, regenerated hourly from the live game master.
+ *         One file carries every species, every form and their base stats.
+ * shiny — the spreadsheet behind the rplus.github.io/pokemongo-shiny checklist,
+ *         read through opensheet (a JSON view of a public Google Sheet). One
+ *         row per shiny sprite, with the date it debuted.
+ *
+ * data.js reads the same two URLs for its live fallback — keep them in step.
+ */
+const MASTERFILE_REPO = "WatWowMap/Masterfile-Generator";
+const MASTERFILE_PATH = "master-latest-everything.json";
+
 const SOURCES = {
-    stats: "https://pogoapi.net/api/v1/pokemon_stats.json",
-    shiny: "https://pogoapi.net/api/v1/shiny_pokemon.json"
+    stats: `https://raw.githubusercontent.com/${MASTERFILE_REPO}/master/${MASTERFILE_PATH}`,
+    shiny: "https://opensheet.elk.sh/1l1CXHdge8_2F2ifjMY71f23DJ_98Ei2QNZ9rPdBd8jQ/%27pm2026%27",
+    // Not data — only asked when the masterfile last changed (see freshness.js).
+    statsHistory: `https://api.github.com/repos/${MASTERFILE_REPO}/commits?path=${MASTERFILE_PATH}&per_page=1`
 };
 
-async function getJSON(url) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+const MAX_AGE_DAYS = Number(process.env.REFRESH_MAX_AGE_DAYS) || DEFAULT_MAX_AGE_DAYS;
+
+async function getJSON(url, headers = {}) {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`);
     return response.json();
 }
 
 /**
- * Reduce each entry to a name, its form, and the three stats the CP formula
- * needs.
- *
- * Every form is kept, not just the base one. Form-qualified names like
- * "Deoxys Attack" and "Giratina (Origin)" have no entry of their own — the API
- * models them as name + form — so dropping the alternates would make them
- * unresolvable, and their CP line would silently come out blank.
- *
- * Choosing *which* form a bare name resolves to is the runtime indexer's job
- * (see indexBaseStats and CATCHABLE_FORMS); this only decides what gets stored.
+ * When the masterfile was last committed upstream, or null if that cannot be
+ * established. raw.githubusercontent.com sends no Last-Modified, so the file's
+ * commit history is the only honest answer. A null is not swallowed: the
+ * freshness guard treats "unknown" as a failure.
  */
-function trimStats(raw) {
-    const seen = new Set();
-    const pokemon = [];
-
-    for (const entry of raw) {
-        const name = entry.pokemon_name;
-        if (!name) continue;
-        const key = `${name}::${entry.form ?? ""}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        pokemon.push({
-            name,
-            form: entry.form,
-            atk: entry.base_attack,
-            def: entry.base_defense,
-            sta: entry.base_stamina
-        });
+async function masterfileLastChanged() {
+    const headers = { Accept: "application/vnd.github+json", "User-Agent": "sundance-dgen-refresh" };
+    // Optional — only lifts the anonymous rate limit, which CI runners share.
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    try {
+        const commits = await getJSON(SOURCES.statsHistory, headers);
+        return commits?.[0]?.commit?.committer?.date ?? null;
+    } catch (error) {
+        console.error(`Could not read the masterfile's commit history: ${error.message}`);
+        return null;
     }
-    return pokemon;
-}
-
-function trimShiny(raw) {
-    const names = new Set();
-    for (const entry of Object.values(raw)) {
-        const name = Array.isArray(entry) ? entry[0]?.name : entry?.name;
-        if (name) names.add(name);
-    }
-    return [...names].sort();
 }
 
 /**
@@ -103,16 +103,32 @@ async function writeIfChanged(path, payload, dataKey) {
 async function main() {
     const generated = new Date().toISOString();
 
-    const [rawStats, rawShiny] = await Promise.all([
+    const [rawStats, rawShiny, statsChangedAt] = await Promise.all([
         getJSON(SOURCES.stats),
-        getJSON(SOURCES.shiny)
+        getJSON(SOURCES.shiny),
+        masterfileLastChanged()
     ]);
 
-    const pokemon = trimStats(rawStats);
-    const names = trimShiny(rawShiny);
+    const entries = statsFromMasterfile(rawStats);
+    // A shiny that debuts later today somewhere in the world is not out yet in
+    // UTC terms; it simply lands in next week's snapshot.
+    const { names, latestDebut } = shinyNamesFromSheet(rawShiny, dexNameMap(entries), generated.slice(0, 10));
+    // The snapshot keeps only what the page reads.
+    const pokemon = entries.map(({ name, form, atk, def, sta }) => ({ name, form, atk, def, sta }));
 
-    if (pokemon.length < 500) throw new Error(`Only ${pokemon.length} Pokémon in stats — refusing to write a truncated snapshot`);
-    if (names.length < 200) throw new Error(`Only ${names.length} shiny names — refusing to write a truncated snapshot`);
+    console.log(`Stats upstream last changed: ${statsChangedAt ?? "unknown"}`);
+    console.log(`Newest shiny debut upstream: ${latestDebut ?? "unknown"}`);
+
+    // Before anything is written: a frozen source must fail the run, not pass
+    // as "nothing to commit". The shiny sheet has no usable modification date,
+    // but new shinies debut most weeks, so its newest debut serves as one.
+    assertFresh([
+        { label: `Base stats (${SOURCES.stats})`, lastChanged: statsChangedAt },
+        { label: `Shiny list (${SOURCES.shiny})`, lastChanged: latestDebut }
+    ], new Date(generated), MAX_AGE_DAYS);
+
+    if (pokemon.length < 1000) throw new Error(`Only ${pokemon.length} Pokémon in stats — refusing to write a truncated snapshot`);
+    if (names.length < 500) throw new Error(`Only ${names.length} shiny names — refusing to write a truncated snapshot`);
 
     await mkdir(DATA_DIR, { recursive: true });
     const statsChanged = await writeIfChanged(

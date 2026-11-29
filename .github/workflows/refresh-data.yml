@@ -1,8 +1,13 @@
 name: Refresh data snapshots
 
 # Re-fetches Pokémon base stats and the released-shiny list into data/ so the
-# site does not depend on PoGoAPI being up at page load. Also reports curated
-# CP values that have drifted from current base stats — check the run log.
+# site does not depend on the upstream sources being up at page load. Also
+# reports curated CP values that have drifted from current base stats — check
+# the run log.
+#
+# This job going RED with "STALE UPSTREAM" is deliberate: a source has stopped
+# being updated (see scripts/freshness.js). Replace the source; do not just
+# raise the limit.
 
 on:
   schedule:
@@ -19,10 +24,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Fetch and trim snapshots
         run: npm run refresh-data
+        env:
+          # Read-only use: lifts the anonymous GitHub API rate limit for the
+          # "when did the masterfile last change" lookup.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Run tests against the refreshed data
         run: node --test

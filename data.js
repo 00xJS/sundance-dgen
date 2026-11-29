@@ -5,14 +5,19 @@
  * cannot drift out of date. Lookups resolve in three tiers, cheapest first:
  *   1. cpOverrides.js                  — manual pins; normally empty
  *   2. the vendored snapshot in data/  — same origin, refreshed weekly by CI
- *   3. the live APIs                   — only when the snapshot misses
+ *   3. the live upstream files         — only when the snapshot misses
  *
  * Tier 3 exists so a Pokémon released after the last snapshot still resolves.
+ * It reads the same two files scripts/refresh-data.js vendors, through the same
+ * parse.js functions, so the snapshot and the fallback cannot disagree.
  * Every call is best-effort: callers get null rather than an exception, and the
  * status chip tells the user which tier is actually answering.
  */
 
-import { calcCatchCP, normalizeName, lookupCPOverride, indexBaseStats, pokeApiSlug } from './parse.js';
+import {
+    calcCatchCP, normalizeName, lookupCPOverride, indexBaseStats, pokeApiSlug,
+    statsFromMasterfile, shinyNamesFromSheet, dexNameMap
+} from './parse.js';
 
 const TIMEOUT_MS = 8000;
 
@@ -23,8 +28,10 @@ const SNAPSHOT = {
 
 const LIVE = {
     names: 'https://pokeapi.co/api/v2/pokemon?limit=2000',
-    stats: 'https://pogoapi.net/api/v1/pokemon_stats.json',
-    shiny: 'https://pogoapi.net/api/v1/shiny_pokemon.json',
+    // Keep these two in step with SOURCES in scripts/refresh-data.js. Both hosts
+    // send Access-Control-Allow-Origin: *, which a cross-origin fetch needs.
+    stats: 'https://raw.githubusercontent.com/WatWowMap/Masterfile-Generator/master/master-latest-everything.json',
+    shiny: 'https://opensheet.elk.sh/1l1CXHdge8_2F2ifjMY71f23DJ_98Ei2QNZ9rPdBd8jQ/%27pm2026%27',
     pokemon: name => `https://pokeapi.co/api/v2/pokemon/${pokeApiSlug(name)}`,
     artwork: id => `https://www.pokemon.com/static-assets/content-assets/cms2/img/pokedex/full/${id}.png`
 };
@@ -80,11 +87,11 @@ const loadSnapshotStats = once(async () => {
     return indexBaseStats(pokemon);
 });
 
+/** The live masterfile, trimmed. Shared: the shiny list needs its dex -> name map. */
+const loadLiveEntries = once(async () => statsFromMasterfile(await getJSON(LIVE.stats)));
+
 const loadLiveStats = once(async () => {
-    const live = await getJSON(LIVE.stats);
-    const pokemon = live.map(p => ({
-        name: p.pokemon_name, atk: p.base_attack, def: p.base_defense, sta: p.base_stamina, form: p.form
-    }));
+    const pokemon = await loadLiveEntries();
     if (!statsNames.length) statsNames = [...new Set(pokemon.map(p => p.name))];
     return indexBaseStats(pokemon);
 });
@@ -149,8 +156,9 @@ const loadSnapshotShiny = once(async () => {
 });
 
 const loadLiveShiny = once(async () => {
-    const live = await getJSON(LIVE.shiny);
-    return new Set(Object.values(live).map(entry => normalizeName(entry.name)));
+    const [rows, entries] = await Promise.all([getJSON(LIVE.shiny), loadLiveEntries()]);
+    const today = new Date().toISOString().slice(0, 10);
+    return new Set(shinyNamesFromSheet(rows, dexNameMap(entries), today).names.map(normalizeName));
 });
 
 const ensureShiny = once(async () => {

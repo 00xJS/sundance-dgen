@@ -394,7 +394,7 @@ describe("getDaySuffix", () => {
 });
 
 describe("indexBaseStats", () => {
-    // Regression: PoGoAPI lists Galarian Articuno *before* Normal Articuno, so
+    // Regression: PoGoAPI (the original source) listed Galarian Articuno *before* Normal Articuno, so
     // "first match wins" returned the regional variant — 2051 CP instead of 1743.
     const articuno = [
         { name: "Articuno", atk: 250, def: 197, sta: 207, form: "Galarian" },
