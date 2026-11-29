@@ -215,6 +215,14 @@ export async function loadPokemonNames() {
 export async function fetchPokemonImage(name) {
     try {
         const data = await getJSON(LIVE.pokemon(name));
+        // pokemon.com files artwork by Pokédex number only. A named form
+        // ("Darmanitan (Galarian)") has a PokéAPI id above 10000 that 404s
+        // there, so those use the artwork URL PokéAPI itself reports.
+        if (data.id > 10000) {
+            return data.sprites?.other?.['official-artwork']?.front_default
+                || data.sprites?.front_default
+                || null;
+        }
         return LIVE.artwork(String(data.id).padStart(3, '0'));
     } catch (error) {
         console.error(`No artwork for ${name}:`, error);
