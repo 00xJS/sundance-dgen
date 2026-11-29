@@ -484,6 +484,32 @@ describe("pokeApiSlug", () => {
         assert.equal(pokeApiSlug("Articuno (Galarian)"), "articuno-galar");
     });
 
+    // Regression: "Basculegion" asked PokéAPI for /pokemon/basculegion, a 404,
+    // so the event got no artwork. PokéAPI files the default form under a suffix.
+    test("maps a bare species name to PokéAPI's default-form slug", () => {
+        assert.equal(pokeApiSlug("Basculegion"), "basculegion-male");
+        assert.equal(pokeApiSlug("Giratina"), "giratina-altered");
+        assert.equal(pokeApiSlug("Aegislash"), "aegislash-shield");
+        assert.equal(pokeApiSlug("Zygarde"), "zygarde-50");
+        assert.equal(pokeApiSlug("Lycanroc"), "lycanroc-midday");
+        assert.equal(pokeApiSlug("Toxtricity"), "toxtricity-amped");
+        assert.equal(pokeApiSlug("Urshifu"), "urshifu-single-strike");
+        assert.equal(pokeApiSlug("Maushold"), "maushold-family-of-four");
+        assert.equal(pokeApiSlug("Mimikyu"), "mimikyu-disguised");
+        assert.equal(pokeApiSlug("MORPEKO"), "morpeko-full-belly");
+    });
+
+    test("leaves a name that already carries a form alone", () => {
+        assert.equal(pokeApiSlug("Basculegion (Female)"), "basculegion-female");
+        assert.equal(pokeApiSlug("Giratina (Origin)"), "giratina-origin");
+        assert.equal(pokeApiSlug("Lycanroc Midnight"), "lycanroc-midnight");
+    });
+
+    test("spells the Nidoran lines the way PokéAPI does", () => {
+        assert.equal(pokeApiSlug("Nidoran♀"), "nidoran-f");
+        assert.equal(pokeApiSlug("Nidoran♂"), "nidoran-m");
+    });
+
     test("returns an empty string for an empty name", () => {
         assert.equal(pokeApiSlug(""), "");
     });

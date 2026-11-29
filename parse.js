@@ -412,12 +412,64 @@ const SLUG_FORM_ALIASES = {
     paldean: "paldea"
 };
 
+/**
+ * Species PokéAPI has no entry for under the bare name: `/pokemon/basculegion`
+ * is a 404, the default form lives at `basculegion-male`. A schedule just says
+ * "Basculegion", so the bare name maps to that default form. A name that
+ * already carries a form ("Giratina (Origin)") never reaches this table.
+ *
+ * Checked against PokéAPI's full name list for every species in
+ * data/pokemon-stats.json; each value is the variety PokéAPI marks is_default.
+ */
+const SLUG_DEFAULT_FORMS = {
+    deoxys: "deoxys-normal",
+    wormadam: "wormadam-plant",
+    giratina: "giratina-altered",
+    shaymin: "shaymin-land",
+    basculin: "basculin-red-striped",
+    darmanitan: "darmanitan-standard",
+    frillish: "frillish-male",
+    jellicent: "jellicent-male",
+    tornadus: "tornadus-incarnate",
+    thundurus: "thundurus-incarnate",
+    landorus: "landorus-incarnate",
+    keldeo: "keldeo-ordinary",
+    meloetta: "meloetta-aria",
+    pyroar: "pyroar-male",
+    meowstic: "meowstic-male",
+    aegislash: "aegislash-shield",
+    pumpkaboo: "pumpkaboo-average",
+    gourgeist: "gourgeist-average",
+    zygarde: "zygarde-50",
+    oricorio: "oricorio-baile",
+    lycanroc: "lycanroc-midday",
+    wishiwashi: "wishiwashi-solo",
+    minior: "minior-red-meteor",
+    mimikyu: "mimikyu-disguised",
+    toxtricity: "toxtricity-amped",
+    eiscue: "eiscue-ice",
+    indeedee: "indeedee-male",
+    morpeko: "morpeko-full-belly",
+    urshifu: "urshifu-single-strike",
+    basculegion: "basculegion-male",
+    enamorus: "enamorus-incarnate",
+    oinkologne: "oinkologne-male",
+    maushold: "maushold-family-of-four",
+    squawkabilly: "squawkabilly-green-plumage",
+    palafin: "palafin-zero",
+    tatsugiri: "tatsugiri-curly",
+    dudunsparce: "dudunsparce-two-segment"
+};
+
 export function pokeApiSlug(name) {
-    const parts = normalizeName(name).split(" ").filter(Boolean);
+    // PokéAPI spells the two Nidoran lines nidoran-f and nidoran-m.
+    const sexed = String(name).replace(/♀/g, " f").replace(/♂/g, " m");
+    const parts = normalizeName(sexed).split(" ").filter(Boolean);
     if (!parts.length) return "";
     const last = parts.length - 1;
     parts[last] = SLUG_FORM_ALIASES[parts[last]] ?? parts[last];
-    return parts.join("-");
+    const slug = parts.join("-");
+    return Object.hasOwn(SLUG_DEFAULT_FORMS, slug) ? SLUG_DEFAULT_FORMS[slug] : slug;
 }
 
 /** Catch CP from raw Pokémon GO base stats, at both raid catch levels. */
