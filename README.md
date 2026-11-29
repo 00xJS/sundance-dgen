@@ -1,6 +1,6 @@
 # Sundance deGen
 
-A browser tool that writes Pokémon GO meetup descriptions for [Niantic's Campfire](https://niantic.helpshift.com/hc/en/19-campfire/), so organisers stop retyping the same post every month.
+A browser tool that writes Pokémon GO meetup descriptions for [Campfire](https://campfire.scopely.com/), so organisers stop retyping the same post every month.
 
 Paste a month's event schedule as a markdown table and get a finished, copy-ready description for every event — with the Pokémon artwork, 100% IV catch CP, and shiny availability filled in automatically. Or build one event at a time by hand.
 
