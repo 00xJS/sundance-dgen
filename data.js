@@ -16,7 +16,7 @@
 
 import {
     calcCatchCP, normalizeName, lookupCPOverride, indexBaseStats, pokeApiSlug,
-    statsFromMasterfile, shinyNamesFromSheet, dexNameMap
+    statsFromMasterfile, shinyNamesFromSheet, dexNameMap, fetchShinySheet
 } from './parse.js';
 
 const TIMEOUT_MS = 8000;
@@ -28,10 +28,10 @@ const SNAPSHOT = {
 
 const LIVE = {
     names: 'https://pokeapi.co/api/v2/pokemon?limit=2000',
-    // Keep these two in step with SOURCES in scripts/refresh-data.js. Both hosts
-    // send Access-Control-Allow-Origin: *, which a cross-origin fetch needs.
+    // Keep this in step with SOURCES in scripts/refresh-data.js. The shiny sheet's
+    // URL depends on the year — fetchShinySheet in parse.js picks it for both.
+    // Both hosts send Access-Control-Allow-Origin: *, which a cross-origin fetch needs.
     stats: 'https://raw.githubusercontent.com/WatWowMap/Masterfile-Generator/master/master-latest-everything.json',
-    shiny: 'https://opensheet.elk.sh/1l1CXHdge8_2F2ifjMY71f23DJ_98Ei2QNZ9rPdBd8jQ/%27pm2026%27',
     pokemon: name => `https://pokeapi.co/api/v2/pokemon/${pokeApiSlug(name)}`,
     artwork: id => `https://www.pokemon.com/static-assets/content-assets/cms2/img/pokedex/full/${id}.png`
 };
@@ -61,7 +61,11 @@ function setStatus(patch) {
 
 async function getJSON(url) {
     const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`${response.status} for ${url}`);
+    if (!response.ok) {
+        const error = new Error(`${response.status} for ${url}`);
+        error.status = response.status;     // fetchShinySheet reads this
+        throw error;
+    }
     return response.json();
 }
 
@@ -156,8 +160,9 @@ const loadSnapshotShiny = once(async () => {
 });
 
 const loadLiveShiny = once(async () => {
-    const [rows, entries] = await Promise.all([getJSON(LIVE.shiny), loadLiveEntries()]);
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const [{ rows }, entries] = await Promise.all([fetchShinySheet(getJSON, now), loadLiveEntries()]);
+    const today = now.toISOString().slice(0, 10);
     return new Set(shinyNamesFromSheet(rows, dexNameMap(entries), today).names.map(normalizeName));
 });
 

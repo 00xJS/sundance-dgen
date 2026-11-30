@@ -7,7 +7,9 @@ import {
     formFromProto,
     statsFromMasterfile,
     shinyNamesFromSheet,
-    dexNameMap
+    dexNameMap,
+    shinySheetUrl,
+    fetchShinySheet
 } from "../parse.js";
 import { freshnessProblem, assertFresh } from "../scripts/freshness.js";
 
@@ -175,6 +177,92 @@ describe("shinyNamesFromSheet", () => {
         assert.equal(result.latestDebut, "2026-09-08");
         assert.equal(shinyNamesFromSheet([], dexNames, TODAY).latestDebut, null);
         assert.equal(shinyNamesFromSheet({ error: "nope" }, dexNames, TODAY).latestDebut, null);
+    });
+});
+
+describe("fetchShinySheet", () => {
+    const ROWS_2026 = [{ pid: "pm1", debut: "2018-03-25" }, { pid: "pm984", debut: "2026-09-08" }];
+    const ROWS_2027 = [...ROWS_2026, { pid: "pm487.fORIGIN", debut: "2027-01-05" }];
+
+    // A stand-in for opensheet: the tabs given answer with their rows, any
+    // other tab answers the way the real service does for an unknown one (400).
+    const sheet = (tabs, calls = []) => async url => {
+        calls.push(url);
+        const year = /pm(\d{4})/.exec(url)?.[1];
+        if (tabs[year] instanceof Error) throw tabs[year];
+        if (tabs[year]) return tabs[year];
+        throw Object.assign(new Error(`400 Bad Request for ${url}`), { status: 400 });
+    };
+
+    test("builds the tab URL for a year", () => {
+        assert.match(shinySheetUrl(2026), /^https:\/\/opensheet\.elk\.sh\/[\w-]+\/%27pm2026%27$/);
+    });
+
+    test("reads the current year's tab and asks for nothing else", async () => {
+        const calls = [];
+        const got = await fetchShinySheet(sheet({ 2026: ROWS_2026 }, calls), new Date("2026-11-28T12:00:00Z"));
+        assert.equal(got.rows, ROWS_2026);
+        assert.equal(got.year, 2026);
+        assert.equal(got.fellBack, false);
+        assert.deepEqual(calls, [shinySheetUrl(2026)]);
+    });
+
+    // The January breakage: the year has turned, the maintainer has not yet
+    // started the new tab, and last year's is still the live one.
+    test("falls back to the previous year's tab when this year's does not exist", async () => {
+        const calls = [];
+        const got = await fetchShinySheet(sheet({ 2026: ROWS_2026 }, calls), new Date("2027-01-04T06:17:00Z"));
+        assert.equal(got.rows, ROWS_2026);
+        assert.equal(got.year, 2026);
+        assert.equal(got.fellBack, true);
+        assert.equal(got.url, shinySheetUrl(2026));
+        assert.deepEqual(calls, [shinySheetUrl(2027), shinySheetUrl(2026)]);
+    });
+
+    test("prefers the current year's tab once it exists, even if last year's is still there", async () => {
+        const got = await fetchShinySheet(sheet({ 2026: ROWS_2026, 2027: ROWS_2027 }), new Date("2027-02-01T00:00:00Z"));
+        assert.equal(got.rows, ROWS_2027);
+        assert.equal(got.fellBack, false);
+    });
+
+    test("goes by the UTC year, as the rest of the refresh does", async () => {
+        const got = await fetchShinySheet(sheet({ 2026: ROWS_2026, 2027: ROWS_2027 }), new Date("2026-12-31T23:59:59Z"));
+        assert.equal(got.year, 2026);
+    });
+
+    test("treats a tab with no rows as not there yet", async () => {
+        const got = await fetchShinySheet(sheet({ 2027: [], 2026: ROWS_2026 }), new Date("2027-01-04T00:00:00Z"));
+        assert.equal(got.year, 2026);
+    });
+
+    test("does not fall back on an outage — only on a missing tab", async () => {
+        const timeout = new Error("The operation was aborted due to timeout");
+        const busy = Object.assign(new Error("503"), { status: 503 });
+        const NOW = new Date("2027-03-01T00:00:00Z");
+        await assert.rejects(fetchShinySheet(sheet({ 2027: timeout, 2026: ROWS_2026 }), NOW), /timeout/);
+        await assert.rejects(fetchShinySheet(sheet({ 2027: busy, 2026: ROWS_2026 }), NOW), /503/);
+    });
+
+    test("fails, naming both tabs, when neither exists", async () => {
+        await assert.rejects(
+            fetchShinySheet(sheet({}), new Date("2028-01-03T00:00:00Z")),
+            /No shiny sheet tab found.*pm2028 \(HTTP 400\).*pm2027 \(HTTP 400\)/
+        );
+    });
+
+    // The fallback must not become a way to keep vendoring an abandoned tab:
+    // whichever tab answers, its newest debut still has to pass the guard.
+    test("a fallen-back tab is still subject to the freshness guard", async () => {
+        const dexNames = dexNameMap(statsFromMasterfile(MASTERFILE));
+        const check = async now => {
+            const { rows, url } = await fetchShinySheet(sheet({ 2026: ROWS_2026 }), now);
+            const { latestDebut } = shinyNamesFromSheet(rows, dexNames, now.toISOString().slice(0, 10));
+            return () => assertFresh([{ label: `Shiny list (${url})`, lastChanged: latestDebut }], now);
+        };
+        // Early January, newest debut 2026-09-08: 118 days old, still fresh.
+        assert.doesNotThrow(await check(new Date("2027-01-04T06:17:00Z")));
+        // Still reading pm2026 in March: the tab was left behind, and it shows.
+        assert.throws(await check(new Date("2027-03-01T06:17:00Z")), /STALE UPSTREAM[\s\S]*pm2026[\s\S]*looks frozen/);
     });
 });
 

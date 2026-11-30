@@ -149,7 +149,7 @@ The stats and shiny data are **vendored into `data/`** rather than fetched at pa
 
 **A frozen source fails the refresh.** A source can keep answering `200` long after anyone stopped updating it — the previous one did for most of a year, and the weekly job stayed green the whole time. So `npm run refresh-data` also checks *when each upstream last changed* (the masterfile's last commit; the newest shiny debut in the sheet) and exits non-zero, writing nothing, if that is more than 120 days ago or can't be established. Override the limit with `REFRESH_MAX_AGE_DAYS`. If the job goes red for this reason, the fix is a new source, not a higher limit.
 
-A shiny counts as released from its debut date, per species (any form). The shiny sheet lives in a tab named for the year (`pm2026`); if the maintainer starts a new tab, update the URL in `scripts/refresh-data.js` and `data.js` — the freshness check is what will tell you.
+A shiny counts as released from its debut date, per species (any form). The shiny sheet lives in a tab named for the year (`pm2026`). Both the refresh and the page's live fallback ask for the current year's tab first and fall back to the previous year's while the new one does not exist yet (`fetchShinySheet` in `parse.js`), so nothing needs editing in January. The freshness check still applies to whichever tab answered: a previous-year tab the maintainer has stopped updating fails the refresh once its newest debut is over the limit.
 
 **CP is derived, never stored.** There is no table of CP values to maintain, so none can go stale. Lookups resolve cheapest-first: `cpOverrides.js` → snapshot → live upstream.
 

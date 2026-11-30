@@ -389,6 +389,56 @@ export function shinyNamesFromSheet(rows, dexNames, today) {
     return { names: [...names].sort(), latestDebut };
 }
 
+/**
+ * The shiny sheet keeps its data in a tab named for the year ("pm2026"), so a
+ * fixed URL stops working when the maintainer starts the next year's tab — and
+ * asking only for the current year's fails every January until they do.
+ */
+const SHINY_SHEET = "https://opensheet.elk.sh/1l1CXHdge8_2F2ifjMY71f23DJ_98Ei2QNZ9rPdBd8jQ";
+
+export function shinySheetUrl(year) {
+    return `${SHINY_SHEET}/%27pm${year}%27`;
+}
+
+/**
+ * Fetch the shiny sheet: the current (UTC) year's tab, else the previous year's.
+ *
+ * Only a tab that is *not there* falls through to the older one — opensheet
+ * answers 400 for an unknown tab (404 is accepted too), or the tab is there
+ * with no rows yet. Any other failure (timeout, 5xx, rate limit) is rethrown:
+ * quietly reading last year's tab while this year's is merely having a bad
+ * minute could swap a current list for an abandoned one.
+ *
+ * The caller still has to judge freshness from the rows it gets back (the
+ * newest debut): a previous-year tab is fine while it is being kept up, and
+ * exactly as stale as its newest debut once it is not.
+ *
+ * @param getJSON async url => parsed JSON; throws an Error carrying the HTTP
+ *                status as `.status` when the response is not ok
+ * @param now     Date
+ * @returns { rows, url, year, fellBack }
+ */
+export async function fetchShinySheet(getJSON, now = new Date()) {
+    const current = now.getUTCFullYear();
+    const tried = [];
+    for (const year of [current, current - 1]) {
+        const url = shinySheetUrl(year);
+        let rows;
+        try {
+            rows = await getJSON(url);
+        } catch (error) {
+            if (error?.status !== 400 && error?.status !== 404) throw error;
+            tried.push(`pm${year} (HTTP ${error.status})`);
+            continue;
+        }
+        if (Array.isArray(rows) && rows.length) {
+            return { rows, url, year, fellBack: year !== current };
+        }
+        tried.push(`pm${year} (no rows)`);
+    }
+    throw new Error(`No shiny sheet tab found — tried ${tried.join(", ")}`);
+}
+
 /** dex number -> display name, from statsFromMasterfile's output. */
 export function dexNameMap(entries) {
     const map = new Map();

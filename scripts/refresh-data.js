@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import {
     calcCatchCP, indexBaseStats, normalizeName,
-    statsFromMasterfile, shinyNamesFromSheet, dexNameMap
+    statsFromMasterfile, shinyNamesFromSheet, dexNameMap, fetchShinySheet
 } from "../parse.js";
 import { cpOverrides } from "../cpOverrides.js";
 import { assertFresh, DEFAULT_MAX_AGE_DAYS } from "./freshness.js";
@@ -34,16 +34,17 @@ const DATA_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data");
  *         One file carries every species, every form and their base stats.
  * shiny — the spreadsheet behind the rplus.github.io/pokemongo-shiny checklist,
  *         read through opensheet (a JSON view of a public Google Sheet). One
- *         row per shiny sprite, with the date it debuted.
+ *         row per shiny sprite, with the date it debuted. Its tab is named for
+ *         the year, so the URL is chosen at run time — see fetchShinySheet in
+ *         parse.js, which data.js shares.
  *
- * data.js reads the same two URLs for its live fallback — keep them in step.
+ * data.js reads the same stats URL for its live fallback — keep them in step.
  */
 const MASTERFILE_REPO = "WatWowMap/Masterfile-Generator";
 const MASTERFILE_PATH = "master-latest-everything.json";
 
 const SOURCES = {
     stats: `https://raw.githubusercontent.com/${MASTERFILE_REPO}/master/${MASTERFILE_PATH}`,
-    shiny: "https://opensheet.elk.sh/1l1CXHdge8_2F2ifjMY71f23DJ_98Ei2QNZ9rPdBd8jQ/%27pm2026%27",
     // Not data — only asked when the masterfile last changed (see freshness.js).
     statsHistory: `https://api.github.com/repos/${MASTERFILE_REPO}/commits?path=${MASTERFILE_PATH}&per_page=1`
 };
@@ -52,7 +53,11 @@ const MAX_AGE_DAYS = Number(process.env.REFRESH_MAX_AGE_DAYS) || DEFAULT_MAX_AGE
 
 async function getJSON(url, headers = {}) {
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`);
+    if (!response.ok) {
+        const error = new Error(`${response.status} ${response.statusText} for ${url}`);
+        error.status = response.status;     // fetchShinySheet tells a missing tab from an outage by this
+        throw error;
+    }
     return response.json();
 }
 
@@ -101,13 +106,18 @@ async function writeIfChanged(path, payload, dataKey) {
 }
 
 async function main() {
-    const generated = new Date().toISOString();
+    const now = new Date();
+    const generated = now.toISOString();
 
-    const [rawStats, rawShiny, statsChangedAt] = await Promise.all([
+    const [rawStats, shinySheet, statsChangedAt] = await Promise.all([
         getJSON(SOURCES.stats),
-        getJSON(SOURCES.shiny),
+        fetchShinySheet(getJSON, now),
         masterfileLastChanged()
     ]);
+    const rawShiny = shinySheet.rows;
+    if (shinySheet.fellBack) {
+        console.log(`No pm${now.getUTCFullYear()} tab in the shiny sheet yet — read pm${shinySheet.year} instead.`);
+    }
 
     const entries = statsFromMasterfile(rawStats);
     // A shiny that debuts later today somewhere in the world is not out yet in
@@ -121,11 +131,14 @@ async function main() {
 
     // Before anything is written: a frozen source must fail the run, not pass
     // as "nothing to commit". The shiny sheet has no usable modification date,
-    // but new shinies debut most weeks, so its newest debut serves as one.
+    // but new shinies debut most weeks, so its newest debut serves as one. That
+    // holds whichever year's tab answered: a previous-year tab left behind when
+    // the maintainer moved on stops gaining debuts and fails here like any
+    // other frozen source.
     assertFresh([
         { label: `Base stats (${SOURCES.stats})`, lastChanged: statsChangedAt },
-        { label: `Shiny list (${SOURCES.shiny})`, lastChanged: latestDebut }
-    ], new Date(generated), MAX_AGE_DAYS);
+        { label: `Shiny list (${shinySheet.url})`, lastChanged: latestDebut }
+    ], now, MAX_AGE_DAYS);
 
     if (pokemon.length < 1000) throw new Error(`Only ${pokemon.length} Pokémon in stats — refusing to write a truncated snapshot`);
     if (names.length < 500) throw new Error(`Only ${names.length} shiny names — refusing to write a truncated snapshot`);
@@ -138,7 +151,7 @@ async function main() {
     );
     const shinyChanged = await writeIfChanged(
         resolve(DATA_DIR, "shiny-pokemon.json"),
-        { generated, source: SOURCES.shiny, names },
+        { generated, source: shinySheet.url, names },
         "names"
     );
 
