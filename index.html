@@ -19,6 +19,7 @@
     <meta name="twitter:description" content="Writes Pokémon GO meetup descriptions for Campfire. Paste a month of events and get a copy-ready description for each one, with Pokémon artwork, 100% IV catch CP and shiny availability filled in.">
     <meta name="twitter:image" content="https://sundance-dgen.netlify.app/og.png">
     <meta name="theme-color" content="#0a0d1c">
+    <script>try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
     <link rel="icon"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%88%3C/text%3E%3C/svg%3E">
 
@@ -95,6 +96,77 @@
             --radius-card: 12px;
             --radius-control: 8px;
             --radius-pill: 999px;
+
+            /* themed one-offs (light theme overrides these below) */
+            --focus-ring: rgba(255, 154, 68, 0.18);
+            --glow-1: rgba(232, 121, 43, 0.10);
+            --glow-2: rgba(194, 62, 140, 0.09);
+            --picker-invert: 0.7;
+        }
+
+        /* light theme: follows the system unless the toggle pins a choice */
+        @media (prefers-color-scheme: light) {
+            :root:not([data-theme="dark"]) {
+                color-scheme: light;
+                --bg: #f4f5fa;
+                --bg-raised: #f6f7fb;
+                --card: #ffffff;
+                --card-chrome: #eceef4;
+                --border: rgba(15, 23, 42, 0.14);
+                --border-hover: rgba(176, 74, 6, 0.6);
+                --text: #131720;
+                --muted: #4a5464;
+                --faint: #5f6b7c;
+                --accent: #b04a06;
+                --accent-deep: #8a3a04;
+                --magenta: #a02c72;
+                --live: #12753f;
+                --warn: #8a5a00;
+                --down: #c02626;
+                --series-blue: #2f5fc4;
+                --grid: rgba(15, 23, 42, 0.08);
+                --fill-accent: rgba(176, 74, 6, 0.10);
+                --tag-bg: rgba(176, 74, 6, 0.09);
+                --tag-text: #9a4308;
+                --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+                --btn-ink: #ffffff;
+                --sprite-bg: rgba(15, 23, 42, 0.04);
+                --focus-ring: rgba(176, 74, 6, 0.20);
+                --glow-1: rgba(232, 121, 43, 0.10);
+                --glow-2: rgba(194, 62, 140, 0.07);
+                --picker-invert: 0;
+            }
+        }
+
+        :root[data-theme="light"] {
+            color-scheme: light;
+            --bg: #f4f5fa;
+            --bg-raised: #f6f7fb;
+            --card: #ffffff;
+            --card-chrome: #eceef4;
+            --border: rgba(15, 23, 42, 0.14);
+            --border-hover: rgba(176, 74, 6, 0.6);
+            --text: #131720;
+            --muted: #4a5464;
+            --faint: #5f6b7c;
+            --accent: #b04a06;
+            --accent-deep: #8a3a04;
+            --magenta: #a02c72;
+            --live: #12753f;
+            --warn: #8a5a00;
+            --down: #c02626;
+            --series-blue: #2f5fc4;
+            --grid: rgba(15, 23, 42, 0.08);
+            --fill-accent: rgba(176, 74, 6, 0.10);
+            --tag-bg: rgba(176, 74, 6, 0.09);
+            --tag-text: #9a4308;
+            --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+            --btn-ink: #ffffff;
+            --sprite-bg: rgba(15, 23, 42, 0.04);
+            --focus-ring: rgba(176, 74, 6, 0.20);
+            --glow-1: rgba(232, 121, 43, 0.10);
+            --glow-2: rgba(194, 62, 140, 0.07);
+            --picker-invert: 0;
         }
 
         /* base */
@@ -119,8 +191,8 @@
             z-index: -1;
             pointer-events: none;
             background:
-                radial-gradient(900px 480px at 15% -10%, rgba(232, 121, 43, 0.10), transparent 60%),
-                radial-gradient(800px 480px at 90% 0%, rgba(194, 62, 140, 0.09), transparent 60%);
+                radial-gradient(900px 480px at 15% -10%, var(--glow-1), transparent 60%),
+                radial-gradient(800px 480px at 90% 0%, var(--glow-2), transparent 60%);
         }
 
         ::selection {
@@ -262,6 +334,18 @@
         .chip.down .dot {
             background: var(--down);
             box-shadow: 0 0 8px var(--down);
+        }
+
+        /* colour theme toggle: a chip that is also a button */
+        .theme-toggle {
+            margin-left: auto;
+            cursor: pointer;
+            transition: border-color 0.2s ease, color 0.2s ease;
+        }
+
+        .theme-toggle:hover {
+            color: var(--text);
+            border-color: var(--border-hover);
         }
 
         /* mono uppercase micro-labels are the theme's voice */
@@ -434,7 +518,7 @@
         textarea:focus {
             outline: none;
             border-color: var(--accent);
-            box-shadow: 0 0 0 3px rgba(255, 154, 68, 0.18);
+            box-shadow: 0 0 0 3px var(--focus-ring);
         }
 
         /* :user-invalid, not :invalid — empty required fields shouldn't render
@@ -468,7 +552,7 @@
         }
 
         input[type="date"]::-webkit-calendar-picker-indicator {
-            filter: invert(0.7);
+            filter: invert(var(--picker-invert));
             cursor: pointer;
         }
 
@@ -772,6 +856,8 @@
                     <span class="dot"></span>
                     <span id="data-status-text">CP + shiny data · loading</span>
                 </span>
+                <button type="button" class="chip theme-toggle" id="theme-toggle"
+                    aria-label="Colour theme: auto. Click to change">auto</button>
             </div>
         </header>
 
@@ -858,6 +944,39 @@
         </footer>
     </div>
 
+    <script>
+        /* colour theme: auto -> light -> dark; the choice lives in localStorage.theme */
+        (function () {
+            var root = document.documentElement;
+            var btn = document.getElementById('theme-toggle');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            var mq = window.matchMedia('(prefers-color-scheme: light)');
+            function mode() {
+                var t = root.getAttribute('data-theme');
+                return t === 'light' || t === 'dark' ? t : 'auto';
+            }
+            function sync() {
+                var m = mode();
+                btn.textContent = m;
+                btn.setAttribute('aria-label', 'Colour theme: ' + m + '. Click to change');
+                if (meta) meta.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
+            }
+            btn.addEventListener('click', function () {
+                var m = mode();
+                var next = m === 'auto' ? 'light' : m === 'light' ? 'dark' : 'auto';
+                if (next === 'auto') root.removeAttribute('data-theme');
+                else root.setAttribute('data-theme', next);
+                try {
+                    if (next === 'auto') localStorage.removeItem('theme');
+                    else localStorage.setItem('theme', next);
+                } catch (e) { }
+                sync();
+            });
+            if (mq.addEventListener) mq.addEventListener('change', sync);
+            else if (mq.addListener) mq.addListener(sync);
+            sync();
+        })();
+    </script>
     <script type="module" src="main.js"></script>
 </body>
 
