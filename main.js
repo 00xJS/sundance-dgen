@@ -277,7 +277,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const config = eventConfig[selectedEventType];
         if (!config) return;
 
-        const today = new Date().toISOString().split('T')[0];
+        // The viewer's own calendar date. toISOString() is the UTC date, which is
+        // already tomorrow on a US evening — when most of these get written.
+        const now = new Date();
+        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         const sections = [];
 
         for (let i = 0; i < num; i++) {
